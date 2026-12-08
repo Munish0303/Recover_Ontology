@@ -1,0 +1,9 @@
+VIBRATION REPORT — Milling machine M7 (Hall 2)
+(Fictional demo data for AgentTrace)
+
+Measurement date: 2026-11-30
+Sensor: VS-204 (accelerometer, spindle housing)
+Measured RMS vibration velocity: 6.2 mm/s
+Previous measurement (2026-10-31): 3.1 mm/s
+
+Note: the value doubled within one month.

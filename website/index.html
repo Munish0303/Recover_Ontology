@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AgentTrace: why did the AI say machine M7 needs maintenance?</title>
+  <meta name="description" content="A walkthrough of one real AgentTrace run: the milling machine, the three files the AI agent read, and the W3C PROV provenance trail from its answer back to them.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="wrap header-row">
+      <a class="brand" href="#top">AgentTrace</a>
+      <nav aria-label="Sections">
+        <a href="#machine">The machine</a>
+        <a href="#data">The data</a>
+        <a href="#conversations">What the agent did</a>
+        <a href="#graph">Provenance graph</a>
+        <a href="#model">How it's stored</a>
+        <a href="#run">Run it</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Hero: the real question and answer from conversation 2, with what it rests on -->
+    <section class="hero wrap" id="top">
+      <h1>Why did the AI say machine&nbsp;M7 needs maintenance?</h1>
+      <p class="lede">
+        AgentTrace records every step an AI agent takes as a provenance graph, using the
+        W3C PROV standard, stored in Neo4j. This page walks through one real run: the machine,
+        the three files the agent read, and the trail from its answer back to them.
+      </p>
+
+      <figure class="qa" aria-label="The agent's answer and what it was based on">
+        <div class="qa-q">
+          <span class="qa-who">Question</span>
+          <p id="hero-question">Loading…</p>
+        </div>
+        <div class="qa-a">
+          <span class="qa-who">Answer from qwen3:8b, running locally</span>
+          <div id="hero-answer"></div>
+        </div>
+        <figcaption class="qa-basis">
+          <span class="qa-who">Based on</span>
+          <ul id="hero-basis" class="chips"></ul>
+          <a class="text-link" href="#graph">Follow the full trail in the graph</a>
+        </figcaption>
+      </figure>
+    </section>
+
+    <!-- The machine -->
+    <section class="band" id="machine" aria-labelledby="machine-h">
+      <div class="wrap two-col">
+        <div class="prose">
+          <h2 id="machine-h">The machine: milling machine M7</h2>
+          <p>
+            A milling machine shapes metal. A cutting tool spins at high speed and is pressed into a
+            block of metal, the workpiece, which is clamped to a table that moves underneath it.
+          </p>
+          <p>
+            The part that holds and spins the tool is the <strong>spindle</strong>. It turns on
+            <strong>bearings</strong> inside the <strong>spindle housing</strong>. As the bearings wear,
+            the spindle starts to shake. Measuring that shaking, the vibration, is the standard early
+            warning that the bearings need service before they fail and ruin parts.
+          </p>
+          <p>
+            M7 has a vibration sensor, <strong>VS-204</strong>, bolted to its spindle housing. It is an
+            accelerometer: it measures how fast the housing moves back and forth, and reports the
+            average as an RMS value in millimetres per second (mm/s). A smoothly running spindle gives a
+            low number. A worn one gives a higher number.
+          </p>
+          <p class="note">
+            M7, Hall&nbsp;2, sensor VS-204 and every number on this page are made up for the demo.
+            They are realistic in kind, but they don't come from a real plant.
+          </p>
+        </div>
+
+        <div class="machine-figure">
+          <figure>
+            <svg class="machine-svg" viewBox="0 0 420 380" role="img"
+                 aria-labelledby="mill-title mill-desc">
+              <title id="mill-title">Side view of a vertical milling machine</title>
+              <desc id="mill-desc">A column rises from a base. An arm at the top holds the spindle
+                housing, with sensor VS-204 on its side. Below it, the spindle and cutting tool point down
+                at a workpiece clamped to the table.</desc>
+              <g class="m-body">
+                <rect x="40" y="335" width="320" height="28" rx="2"/>          <!-- base -->
+                <rect x="270" y="62" width="70" height="273"/>                 <!-- column -->
+                <rect x="110" y="62" width="230" height="56" rx="2"/>          <!-- ram / head -->
+                <rect x="140" y="118" width="64" height="74" rx="2"/>          <!-- spindle housing -->
+                <rect x="112" y="300" width="228" height="35"/>                <!-- knee -->
+                <rect x="122" y="280" width="148" height="20"/>                <!-- saddle -->
+                <rect x="70" y="262" width="230" height="18" rx="1"/>          <!-- table -->
+              </g>
+              <rect class="m-spindle" x="163" y="192" width="18" height="30"/>
+              <rect class="m-work" x="132" y="236" width="82" height="26"/>
+              <path class="m-tool" d="M166 222 h12 v9 l-6 5 l-6 -5 z"/>
+              <rect class="m-sensor" x="204" y="136" width="16" height="20" rx="2"/>
+
+              <g class="m-callouts">
+                <line x1="150" y1="150" x2="60" y2="150"/><circle cx="50" cy="150" r="11"/><text x="50" y="154">1</text>
+                <line x1="220" y1="146" x2="380" y2="146"/><circle cx="390" cy="146" r="11"/><text x="390" y="150">2</text>
+                <line x1="172" y1="230" x2="60" y2="215"/><circle cx="50" cy="215" r="11"/><text x="50" y="219">3</text>
+                <line x1="210" y1="250" x2="380" y2="232"/><circle cx="390" cy="232" r="11"/><text x="390" y="236">4</text>
+                <line x1="90" y1="271" x2="60" y2="290"/><circle cx="50" cy="290" r="11"/><text x="50" y="294">5</text>
+              </g>
+            </svg>
+            <figcaption>
+              <ol class="callout-key">
+                <li>Spindle housing, where the bearings sit</li>
+                <li>Sensor VS-204, which measures vibration</li>
+                <li>Spindle and cutting tool</li>
+                <li>Workpiece being cut</li>
+                <li>Table that moves the workpiece</li>
+              </ol>
+            </figcaption>
+          </figure>
+
+          <div class="nameplate" aria-label="Machine type plate">
+            <p class="np-title">Milling machine M7</p>
+            <dl>
+              <dt>Location</dt><dd>Hall 2</dd>
+              <dt>Spindle bearings</dt><dd>replaced 14 Mar 2026</dd>
+              <dt>Vibration sensor</dt><dd>VS-204, on the spindle housing</dd>
+              <dt>Data</dt><dd>fictional, made for this demo</dd>
+            </dl>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- The data -->
+    <section class="wrap section" id="data" aria-labelledby="data-h">
+      <div class="prose">
+        <h2 id="data-h">The data: three plain text files</h2>
+        <p>
+          The agent can only see a folder called the workspace. For this demo it holds three short
+          files about M7. Below is each file exactly as the agent read it, with what every line means.
+        </p>
+      </div>
+
+      <article class="file" data-file="plant/m7_vibration_report.txt">
+        <header class="file-head">
+          <h3>Vibration report</h3>
+          <code class="path">plant/m7_vibration_report.txt</code>
+        </header>
+        <div class="file-body">
+          <pre class="file-text" aria-label="File contents"></pre>
+          <dl class="notes">
+            <dt>Measurement date: 2026-11-30</dt>
+            <dd>When the latest reading was taken.</dd>
+            <dt>Sensor: VS-204</dt>
+            <dd>Which sensor took it. Later in the demo, this sensor turns out to be miscalibrated.</dd>
+            <dt>Measured … 6.2 mm/s</dt>
+            <dd>The latest reading. It is above the plant's limit of 4.5 mm/s.</dd>
+            <dt>Previous measurement … 3.1 mm/s</dt>
+            <dd>The reading one month earlier, comfortably below the limit.</dd>
+          </dl>
+        </div>
+      </article>
+
+      <article class="file" data-file="plant/m7_maintenance_log.txt">
+        <header class="file-head">
+          <h3>Maintenance log</h3>
+          <code class="path">plant/m7_maintenance_log.txt</code>
+        </header>
+        <div class="file-body">
+          <pre class="file-text" aria-label="File contents"></pre>
+          <dl class="notes">
+            <dt>2026-03-14 Spindle bearings replaced</dt>
+            <dd>The bearings the vibration sensor is watching are about nine months old.</dd>
+            <dt>2026-06-02 and 2026-09-20</dt>
+            <dd>Routine work with no findings. The agent reads these, but no conclusion depends on them.</dd>
+            <dt>Operating hours … 4,100 h</dt>
+            <dd>How long the spindle has run since the bearings were replaced.</dd>
+          </dl>
+        </div>
+      </article>
+
+      <article class="file" data-file="plant/maintenance_policy.txt">
+        <header class="file-head">
+          <h3>Maintenance policy</h3>
+          <code class="path">plant/maintenance_policy.txt</code>
+        </header>
+        <div class="file-body">
+          <pre class="file-text" aria-label="File contents"></pre>
+          <dl class="notes">
+            <dt>Rule 1</dt>
+            <dd>Vibration above 4.5 mm/s means maintenance within 7 days. This is the rule the agent applied.</dd>
+            <dt>Rule 2</dt>
+            <dd>Bearings are serviced every 6,000 operating hours. M7 is at 4,100 h, so it isn't due by hours.</dd>
+            <dt>Rule 3</dt>
+            <dd>Below both limits, the machine keeps running normally.</dd>
+          </dl>
+        </div>
+      </article>
+
+      <h3 class="sub">Putting the numbers together</h3>
+      <div class="readings">
+        <figure class="chart-fig">
+          <figcaption>
+            <strong>Spindle vibration, sensor VS-204</strong>
+            <span>RMS vibration velocity in mm/s, from the vibration report</span>
+          </figcaption>
+          <div class="chart" id="vib-chart"></div>
+          <p class="chart-retracted" role="status">Both readings come from the retracted report,
+            so neither can be trusted any more.</p>
+        </figure>
+
+        <div class="side-figs">
+          <figure class="meter-fig">
+            <figcaption><strong>Bearing hours</strong>
+              <span>since the bearings were replaced, from the maintenance log</span></figcaption>
+            <div class="meter" role="meter" aria-valuemin="0" aria-valuemax="6000" aria-valuenow="4100"
+                 aria-label="4,100 of 6,000 operating hours">
+              <div class="meter-fill" style="width: 68.3%"></div>
+            </div>
+            <p class="meter-label"><strong>4,100</strong> of 6,000 h. Service is due in 1,900 h.</p>
+          </figure>
+
+          <div class="verdict">
+            <p><strong>So is maintenance needed?</strong></p>
+            <p>By rule 1, yes: 6.2 mm/s is above 4.5. By rule 2, not yet: 4,100 h is below 6,000.
+              One rule is enough, so the agent's answer was correct for the data it had.</p>
+            <p>The catch: if the vibration reading is wrong, rule 1 no longer applies. Tracking that
+              is what the provenance graph is for.</p>
+          </div>
+        </div>
+      </div>
+
+      <h3 class="sub">M7's year, in order</h3>
+      <ol class="timeline">
+        <li><time datetime="2026-03-14">14 Mar</time><span>Spindle bearings replaced</span></li>
+        <li><time datetime="2026-06-02">2 Jun</time><span>Coolant system flushed</span></li>
+        <li><time datetime="2026-09-20">20 Sep</time><span>Routine inspection, no findings</span></li>
+        <li><time datetime="2026-10-31">31 Oct</time><span>Vibration 3.1 mm/s</span></li>
+        <li class="tl-alert"><time datetime="2026-11-30">30 Nov</time><span>Vibration 6.2 mm/s, above the limit</span></li>
+      </ol>
+    </section>
+
+    <!-- What the agent did -->
+    <section class="band" id="conversations" aria-labelledby="conv-h">
+      <div class="wrap">
+        <div class="prose">
+          <h2 id="conv-h">What the agent did</h2>
+          <p>
+            Three separate conversations, in the order they happened. Between the second and the
+            third, someone found out that sensor VS-204 was miscalibrated and retracted the vibration
+            report. Everything below comes straight from the recorded graph.
+          </p>
+        </div>
+        <ol class="convs" id="convs"></ol>
+      </div>
+    </section>
+
+    <!-- The provenance graph -->
+    <section class="wrap section" id="graph" aria-labelledby="graph-h">
+      <div class="prose">
+        <h2 id="graph-h">The provenance graph</h2>
+        <p>
+          These are the data items from conversations 1 and 2, laid out left to right in the direction
+          information flowed. Each line means <em>was derived from</em> (PROV <code>wasDerivedFrom</code>).
+          Select any item to light up everything it was derived from. That is what
+          <code>agenttrace explain</code> does.
+        </p>
+        <p>
+          Then retract the vibration report and watch which items get flagged. Notice what stays clean:
+          anything that came only from the policy file or the maintenance log.
+        </p>
+      </div>
+
+      <div class="graph-toolbar">
+        <button type="button" class="btn" id="retract-btn" aria-pressed="false">Retract the vibration report</button>
+        <p class="graph-status" id="graph-status" role="status" aria-live="polite"></p>
+      </div>
+
+      <div class="graph-layout">
+        <div class="graph-scroll" tabindex="0" aria-label="Provenance graph, scrollable">
+          <svg id="graph-svg" role="group" aria-label="Provenance graph of conversations 1 and 2"></svg>
+        </div>
+        <aside class="inspector" id="inspector" aria-live="polite" aria-label="Selected item"></aside>
+      </div>
+
+      <ul class="key" aria-label="Key">
+        <li><span class="key-swatch k-sel"></span>Selected item and everything it was derived from</li>
+        <li><span class="key-swatch k-inv">✗</span>Retracted</li>
+        <li><span class="key-swatch k-taint">⚠</span>Depends on retracted data</li>
+      </ul>
+
+      <details class="list-view">
+        <summary>Show the graph as a list</summary>
+        <div id="graph-list"></div>
+      </details>
+    </section>
+
+    <!-- How it's stored -->
+    <section class="band" id="model" aria-labelledby="model-h">
+      <div class="wrap">
+        <div class="prose">
+          <h2 id="model-h">How it's stored</h2>
+          <p>
+            W3C PROV describes provenance with three kinds of things: <em>entities</em> (data),
+            <em>activities</em> (things that happen to data), and <em>agents</em> (whoever is
+            responsible). AgentTrace stores each one as a Neo4j node and each PROV relation as a
+            Neo4j relationship. The whole graph can be exported as standard PROV-O RDF.
+          </p>
+        </div>
+
+        <div class="tables">
+          <div class="table-wrap">
+            <table>
+              <caption>Data items (PROV entities)</caption>
+              <thead><tr><th scope="col">Neo4j label</th><th scope="col">What it is</th><th scope="col">In this run</th></tr></thead>
+              <tbody id="entity-table"></tbody>
+            </table>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <caption>Steps and actors (PROV activities and agents)</caption>
+              <thead><tr><th scope="col">Neo4j label</th><th scope="col">What it is</th><th scope="col">In this run</th></tr></thead>
+              <tbody id="activity-table"></tbody>
+            </table>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <caption>Relationships</caption>
+              <thead><tr><th scope="col">Neo4j type</th><th scope="col">PROV-O term</th><th scope="col">Meaning</th><th scope="col">In this run</th></tr></thead>
+              <tbody id="rel-table"></tbody>
+            </table>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <caption>Properties on every data item</caption>
+              <thead><tr><th scope="col">Property</th><th scope="col">Meaning</th></tr></thead>
+              <tbody>
+                <tr><td><code>id</code></td><td>Random 10-character id, shown as <code>[entity:…]</code> to the model</td></tr>
+                <tr><td><code>content</code></td><td>The full text: what the user asked, what a tool returned, what the model wrote</td></tr>
+                <tr><td><code>created_at</code></td><td>When it was created (UTC), exported as <code>prov:generatedAtTime</code></td></tr>
+                <tr><td><code>uri</code></td><td>Files only: where the file lives. One node per file, shared by every conversation</td></tr>
+                <tr><td><code>sha256</code></td><td>Tool results from files: a fingerprint of exactly what was read, so later edits are detectable</td></tr>
+                <tr><td><code>invalidated</code></td><td>True if someone retracted this item</td></tr>
+                <tr><td><code>tainted</code>, <code>tainted_by</code></td><td>True if it was derived, directly or indirectly, from a retracted item, and which one</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Run it -->
+    <section class="wrap section" id="run" aria-labelledby="run-h">
+      <div class="prose">
+        <h2 id="run-h">Run it yourself</h2>
+        <p>You need Python, <a class="text-link" href="https://docs.astral.sh/uv/">uv</a>,
+          <a class="text-link" href="https://ollama.com">Ollama</a> and Docker. Everything runs on your
+          own machine, and no data is sent to a cloud service.</p>
+      </div>
+      <pre class="commands"><code>ollama pull qwen3:8b
+docker compose up -d          # Neo4j, browse it at http://localhost:7474
+uv sync
+
+uv run agenttrace ask "Read the vibration report and the maintenance log for machine M7 and remember the key facts."
+uv run agenttrace ask "Should machine M7 be scheduled for maintenance? Check the plant maintenance policy."
+uv run agenttrace explain last
+uv run agenttrace retract m7_vibration_report.txt --reason "sensor VS-204 was miscalibrated"
+uv run agenttrace export provenance.ttl     # W3C PROV-O</code></pre>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>AgentTrace is a student project on provenance and memory for AI agents. Built with Python,
+        Ollama, Neo4j and W3C PROV. Machine data on this page is fictional.</p>
+    </div>
+  </footer>
+
+  <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+
+  <script src="data/demo.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

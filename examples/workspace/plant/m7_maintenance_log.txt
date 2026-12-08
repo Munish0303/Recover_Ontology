@@ -1,0 +1,8 @@
+MAINTENANCE LOG — Milling machine M7 (Hall 2)
+(Fictional demo data for AgentTrace)
+
+2026-03-14  Spindle bearings replaced.
+2026-06-02  Coolant system flushed.
+2026-09-20  Routine inspection, no findings.
+
+Operating hours since last spindle service: 4,100 h

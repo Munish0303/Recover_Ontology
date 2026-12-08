@@ -1,0 +1,5 @@
+PLANT MAINTENANCE POLICY (internal, fictional demo data)
+
+1. If the RMS vibration velocity of a spindle exceeds 4.5 mm/s, schedule maintenance within 7 days.
+2. Spindle bearings must be serviced every 6,000 operating hours.
+3. Machines below both limits continue normal operation.
