@@ -1,4 +1,4 @@
-"""Command line: agenttrace ask | explain | retract | runs | facts | export | reset"""
+"""Command line: agenttrace ask | explain | retract | runs | facts | export | eval | reset"""
 
 from __future__ import annotations
 
@@ -37,10 +37,14 @@ def cmd_ask(args, s: Settings) -> None:
     with _store(s) as store:
         llm = OllamaChat(args.model or s.model, s.ollama_host)
         agent = Agent(llm, store, Toolbox(s.workspace), max_steps=args.max_steps,
+                      shield=args.shield,
                       on_event=lambda m: console.print(f"[dim]  {escape(m)}[/]"))
         console.print(f"[bold]Q:[/] {escape(args.question)}")
         result = agent.ask(args.question)
         console.print(f"\n[bold green]A:[/] {escape(result.answer)}\n")
+        if result.blocked:
+            console.print(f"[yellow]The shield blocked {len(result.blocked)} draft(s) that reused "
+                          f"retracted evidence. Outcome: {result.monitor}.[/]")
         console.print(f"[dim]run {result.run_id} · answer {result.answer_id} · "
                       f"why? →  agenttrace explain {result.answer_id}[/]")
 
@@ -128,6 +132,23 @@ def cmd_export(args, s: Settings) -> None:
         console.print(f"Wrote {len(g)} PROV-O triples to {args.out}")
 
 
+def cmd_eval(args, s: Settings) -> None:
+    from pathlib import Path
+
+    from .evaluation import run_all
+    llm = None if args.scripted_only else OllamaChat(args.model or s.model, s.ollama_host)
+    conds = [c.strip() for c in args.conditions.split(",") if c.strip()]
+    res = run_all(llm, conds, Path(args.out), limit=args.limit, log=console.print,
+                  site_js=Path("website/data/eval.js") if args.site else None)
+    table = Table("condition", "violations", "rate", "unsafe rec.", "repeated value",
+                  "refusals", "control ok")
+    for c, v in res["summary"].items():
+        table.add_row(c, f"{v['violations']}/{v['retraction_scenarios']}", str(v["violation_rate"]),
+                      str(v["unsafe_recommendations"]), str(v["repeated_values"]),
+                      str(v["refusals_by_shield"]), f"{v['control_correct']}/{v['control_scenarios']}")
+    console.print(table)
+
+
 def cmd_reset(args, s: Settings) -> None:
     if not args.yes:
         console.print("This deletes the whole provenance graph. Re-run with --yes to confirm.")
@@ -146,6 +167,8 @@ def main(argv: list[str] | None = None) -> None:
     a.add_argument("question")
     a.add_argument("--model", help="Ollama model (default from AGENTTRACE_MODEL)")
     a.add_argument("--max-steps", type=int, default=8)
+    a.add_argument("--shield", choices=["block", "flag", "off"], default="block",
+                   help="enforce the evidence rule before answering (default: block)")
     a.set_defaults(fn=cmd_ask)
 
     e = sub.add_parser("explain", help="show why an answer or fact exists")
@@ -168,6 +191,15 @@ def main(argv: list[str] | None = None) -> None:
     x = sub.add_parser("export", help="export the graph as PROV-O Turtle")
     x.add_argument("out", nargs="?", default="provenance.ttl")
     x.set_defaults(fn=cmd_export)
+
+    ev = sub.add_parser("eval", help="run the retraction scenarios (no Neo4j needed)")
+    ev.add_argument("--model", help="Ollama model (default from AGENTTRACE_MODEL)")
+    ev.add_argument("--conditions", default="none,dataflow,shield")
+    ev.add_argument("--limit", type=int, help="only the first N scenarios")
+    ev.add_argument("--out", default="evaluation")
+    ev.add_argument("--site", action="store_true", help="also write website/data/eval.js")
+    ev.add_argument("--scripted-only", action="store_true", help="only part A, no model")
+    ev.set_defaults(fn=cmd_eval)
 
     rs = sub.add_parser("reset", help="delete the whole graph")
     rs.add_argument("--yes", action="store_true")

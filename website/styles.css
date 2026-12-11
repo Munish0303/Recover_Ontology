@@ -177,7 +177,7 @@ strong { font-weight: 600; }
 .readings { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 2rem; }
 .chart-fig, .meter-fig { margin: 0; border: 1px solid var(--rule); background: var(--surface); padding: 1.25rem; }
 .chart-fig figcaption, .meter-fig figcaption { font-size: var(--t-sm); margin-bottom: 0.75rem; }
-.chart-fig figcaption span, .meter-fig figcaption span { display: block; color: var(--ink-2); }
+.chart-fig figcaption > span, .meter-fig figcaption > span { display: block; color: var(--ink-2); }
 .chart svg { width: 100%; height: auto; display: block; overflow: visible; }
 .chart .grid line { stroke: #dfe3e0; stroke-width: 1; }
 .chart .axis text { font-family: var(--font-body); font-size: 12px; fill: var(--ink-2); }
@@ -357,4 +357,64 @@ td.num { font-variant-numeric: tabular-nums; }
   .chart .axis text, .chart .limit-label { font-size: 20px; }
   .chart .pt-label { font-size: 22px; }
   .header-row { gap: 1rem; }
+}
+
+/* ---------- header link, byline ---------- */
+.gh-link { margin-left: auto; font-size: var(--t-sm); font-weight: 600; color: #fff; background: var(--ink); padding: 0.35rem 0.8rem; border-radius: 3px; text-decoration: none; white-space: nowrap; }
+.gh-link:hover, .gh-link:focus-visible { background: var(--accent-text); }
+.rule-lede { font-size: var(--t-base); color: var(--ink); border-left: 3px solid var(--accent); padding-left: 1rem; }
+.byline { font-size: var(--t-sm); color: var(--ink-2); margin-top: 1.25rem; }
+.section.plain { padding: 5rem 0; }
+
+/* ---------- the rule ---------- */
+.spec { margin: 2.5rem 0; background: #fff; border: 1px solid var(--rule); border-top: 4px solid var(--ink); padding: 1.5rem 1.75rem; }
+.spec-label { font-size: var(--t-sm); color: var(--ink-2); margin: 0 0 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; }
+.formula { font-family: "Cambria Math", "STIX Two Math", "Latin Modern Math", Georgia, serif; font-size: clamp(1.3rem, 2.6vw, 1.9rem); line-height: 1.5; margin: 0 0 1.25rem; overflow-x: auto; white-space: nowrap; }
+.formula.small { font-size: 1.1rem; white-space: normal; background: var(--surface); border: 1px solid var(--rule); padding: 0.6rem 0.9rem; }
+.formula b { font-family: var(--font-body); font-weight: 600; font-size: 0.82em; }
+.formula .op, .spec-defs .op { color: var(--accent-text); font-weight: 700; }
+.spec-defs { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.45rem 1.5rem; margin: 0; font-size: var(--t-sm); }
+.spec-defs dt { font-family: "Cambria Math", Georgia, serif; font-size: 1rem; }
+.spec-defs dd { margin: 0; color: var(--ink-2); }
+.spec-note { font-size: var(--t-sm); color: var(--ink-2); margin: 1.1rem 0 0; }
+.rule-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3rem; }
+.rule-grid h3 { margin-bottom: 0.75rem; }
+.shield-flow { list-style: none; counter-reset: sf; margin: 0 0 1rem; padding: 0; display: grid; gap: 0.4rem; font-size: var(--t-sm); }
+.shield-flow li { counter-increment: sf; display: grid; grid-template-columns: 1.6rem minmax(0, 1fr); gap: 0.6rem; background: #fff; border: 1px solid var(--rule); border-left: 4px solid var(--machine-dark); padding: 0.45rem 0.7rem; }
+.shield-flow li::before { content: counter(sf); font-weight: 700; color: var(--ink-2); }
+.shield-flow li.ok { border-left-color: var(--accent); }
+.shield-flow li.bad { border-left-color: var(--invalid); }
+
+/* ---------- conversation 3: shield rows ---------- */
+.conv-steps li.shield-block .what { color: var(--invalid); }
+.conv-steps li.shield-pass .what { color: var(--accent-text); }
+.draft { margin: 0.3rem 0 0; border-left: 3px solid var(--invalid); background: var(--invalid-wash); padding: 0.5rem 0.75rem; font-size: 0.85rem; }
+.draft p { margin: 0 0 0.4rem; }
+.draft .why { color: var(--invalid); font-weight: 600; }
+.status-rule { display: inline-block; margin: 0.5rem 0.5rem 0 0; font-size: 0.8rem; font-weight: 600; color: var(--accent-text); background: var(--accent-wash); padding: 0.1rem 0.5rem; border-radius: 2px; }
+.status-rule.bad { color: var(--invalid); background: var(--invalid-wash); }
+
+/* ---------- evaluation ---------- */
+.variants { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.4rem 1.25rem; font-size: var(--t-sm); margin: 0 0 1.25rem; }
+.variants dt { font-weight: 600; }
+.variants dd { margin: 0; color: var(--ink-2); }
+.eval-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 2.5rem; margin-top: 2rem; align-items: start; }
+.eval-table td.num, .eval-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.eval-note { font-size: var(--t-sm); color: var(--ink-2); margin-top: 1rem; max-width: var(--measure); }
+.bar { fill: var(--accent); }
+.bar-hit { fill: transparent; cursor: default; }
+.bar-label { font-family: var(--font-body); font-size: 13px; fill: var(--ink); font-variant-numeric: tabular-nums; }
+.bar-cat { font-family: var(--font-body); font-size: 13px; fill: var(--ink-2); }
+.verdict-ok { color: var(--accent-text); font-weight: 600; }
+.verdict-miss { color: var(--invalid); font-weight: 600; }
+
+/* ---------- limitations ---------- */
+.limits { padding-left: 1.2rem; display: grid; gap: 0.8rem; }
+.limits li { padding-left: 0.25rem; }
+
+@media (max-width: 860px) {
+  .rule-grid, .eval-grid { grid-template-columns: 1fr; gap: 2rem; }
+  .spec-defs, .variants { grid-template-columns: 1fr; }
+  .spec-defs dd, .variants dd { margin-bottom: 0.5rem; }
+  .gh-link { display: none; }
 }

@@ -67,6 +67,7 @@
     Fact: { name: "Memory fact", def: "A sentence the agent chose to keep in long-term memory, linked to the tool results it cited. Later conversations recall it." },
     LLMResponse: { name: "Model decision", def: "One step where the model decided which tool to call next. Derived from everything in its context at that moment." },
     Answer: { name: "Answer", def: "The model's final reply. Derived from everything in its context: the question, recalled facts, tool results and its own earlier decisions." },
+    Draft: { name: "Blocked draft", def: "An answer the shield stopped before it was emitted, because it reused retracted evidence. Stored for the audit trail, never shown to the user." },
   };
   const ACT = {
     AgentRun: "One whole conversation",
@@ -74,6 +75,7 @@
     ToolCall: "One tool call made by the model",
     MemoryRecall: "Looking up facts in memory at the start of a conversation",
     Retraction: "Marking an item as wrong, with a reason",
+    MonitorCheck: "The shield checking an output against the evidence rule before it is emitted",
   };
   const REL = [
     ["WAS_DERIVED_FROM", "prov:wasDerivedFrom", "This item was made from that one. Explain and retract follow these."],
@@ -233,6 +235,40 @@
     }
   }
 
+  // ---------- shield ----------
+  const parseJSON = (s, d) => { try { return JSON.parse(s); } catch { return d; } };
+  function describeViolation(v) {
+    const what = basename(v.withdrawn_label);
+    return v.how === "quotes"
+      ? `repeats the value ${v.value}, which appears only in evidence from ${what}`
+      : `relies on ${summary(get(v.evidence) || { kind: "?", label: v.evidence })}, derived from ${what}`;
+  }
+  function checkRow(st) {
+    const vs = parseJSON(st.violations, []);
+    if (st.outcome === "blocked") {
+      const draft = out("USED", st.id).map(get).find((n) => n?.kind === "Draft");
+      const html = `<div class="draft"><p class="why">Not sent: it ${vs.map(describeViolation).map(esc).join("; and it ")}.</p>${md(draft?.content)}</div>`;
+      return ["Shield blocked", "A draft answer was stopped before it reached the user:", "shield-block", html];
+    }
+    if (st.outcome === "blocked memory write") {
+      return ["Shield refused", "A memory write: " + vs.map(describeViolation).join("; "), "shield-block"];
+    }
+    const relied = (st.relied_on || []).map(get).filter(Boolean).map(summary);
+    const basisText = relied.length ? "relies on " + relied.join(", ") : "relies on no retrieved evidence";
+    return st.outcome === "flagged"
+      ? ["Rule check", "Violation recorded (flag mode): " + vs.map(describeViolation).join("; "), "shield-block"]
+      : ["Rule check", `Passed: ${basisText}. Nothing it relies on was retracted.`, "shield-pass"];
+  }
+  function ruleBadge(ans) {
+    if (!ans || !ans.monitor || ans.monitor === "off") return "";
+    const run = runOf(ans);
+    const nBlocked = D.nodes.filter((n) => n.kind === "Draft" && runOf(n) === run).length;
+    if (ans.monitor === "pass") return `<span class="status-rule">✓ Evidence rule satisfied</span>`;
+    if (ans.monitor === "revised") return `<span class="status-rule">✓ Evidence rule satisfied after ${nBlocked} blocked draft${nBlocked === 1 ? "" : "s"}</span>`;
+    if (ans.monitor === "refusal") return `<span class="status-rule">✓ Shield refused after ${nBlocked} blocked drafts</span>`;
+    return `<span class="status-rule bad">✗ Violates the evidence rule (flagged)</span>`;
+  }
+
   // ---------- conversations ----------
   (function conversations() {
     const list = document.getElementById("convs");
@@ -270,8 +306,11 @@
           if (facts.length) for (const f of facts) rows.push(["Recalled", f.content]);
           else if (afterRetraction) rows.push(["Checked memory", "Skipped the fact from conversation 1, because it depends on the retracted report"]);
           else rows.push(["Checked memory", "Nothing stored yet"]);
+        } else if (st.kind === "MonitorCheck") {
+          rows.push(checkRow(st));
         } else if (st.kind === "ToolCall") {
           const d = describeCall(st);
+          if (st.refused) continue;  // reported by its MonitorCheck
           rows.push([d.what, d.text]);
           const readSrc = out("USED", st.id).find((id) => id === retractedId);
           if (afterRetraction && readSrc) rows.push(["Warning", `Told the model this file is retracted: ${retraction.label}`, "warn"]);
@@ -283,13 +322,14 @@
       if (ans?.tainted) {
         flag = time(ans) < (retraction?.startedAt || "")
           ? `<span class="status-taint">⚠ Flagged later, when the vibration report was retracted</span>`
-          : `<span class="status-taint">⚠ Flagged as soon as it was written, because it used the retracted report</span>`;
+          : `<span class="status-taint" title="Dataflow taint is conservative: the retracted file was in the model's context, so the answer could have been influenced. The rule check above decides whether it actually reused it.">⚠ Dataflow: tainted, the retracted report was in its context</span>`;
       }
+      const rule = ruleBadge(ans);
       li.innerHTML = `<div class="conv-card">
         <p class="conv-q">${esc(questionOf(run)?.content)}</p>
-        <ul class="conv-steps">${rows.map(([w, t, cls]) =>
-          `<li class="${cls || ""}"><span class="what">${esc(w)}</span><span>${esc(t)}</span></li>`).join("")}</ul>
-        <div class="conv-answer"><span>Answer</span>${md(ans?.content)}${flag}</div>
+        <ul class="conv-steps">${rows.map(([w, t, cls, html]) =>
+          `<li class="${cls || ""}"><span class="what">${esc(w)}</span><span>${esc(t)}${html || ""}</span></li>`).join("")}</ul>
+        <div class="conv-answer"><span>Answer</span>${md(ans?.content)}${rule}${flag}</div>
         <p class="conv-meta">Stored as answer <code>${esc(ans?.id)}</code>. The model was called ${calls} times.</p>
       </div>`;
       list.append(li);
@@ -489,14 +529,101 @@
 
   // ---------- data model tables ----------
   const countKind = (k) => D.nodes.filter((n) => n.kind === k).length;
-  document.getElementById("entity-table").innerHTML = ["Question", "Source", "ToolResult", "LLMResponse", "Answer", "Fact"].map((k) =>
+  document.getElementById("entity-table").innerHTML = ["Question", "Source", "ToolResult", "LLMResponse", "Answer", "Fact", "Draft"].map((k) =>
     `<tr><td><code>:Entity:${k}</code></td><td>${esc(KIND[k].def)}</td><td class="num">${countKind(k)}</td></tr>`).join("");
   const agentRows = [
-    ["SoftwareAgent", "The model (qwen3:8b) and each tool, e.g. tool:read_file"],
+    ["SoftwareAgent", "The model (qwen3:8b), each tool (e.g. tool:read_file) and the shield"],
     ["Person", "The user"],
   ].map(([k, d]) => `<tr><td><code>:Agent</code> (${k})</td><td>${d}</td><td class="num">${countKind(k)}</td></tr>`).join("");
   document.getElementById("activity-table").innerHTML = Object.entries(ACT).map(([k, d]) =>
     `<tr><td><code>:Activity:${k}</code></td><td>${esc(d)}</td><td class="num">${countKind(k)}</td></tr>`).join("") + agentRows;
   document.getElementById("rel-table").innerHTML = REL.map(([t, p, d]) =>
     `<tr><td><code>${t}</code></td><td><code>${p}</code></td><td>${esc(d)}</td><td class="num">${D.rels.filter((r) => r.rel === t).length}</td></tr>`).join("");
+  // ---------- evaluation ----------
+  (function evaluation() {
+    const E = window.AGENTTRACE_EVAL;
+    const sec = document.getElementById("eval");
+    if (!E || !E.summary || !Object.keys(E.summary).length) {
+      document.getElementById("eval-note").textContent = "Evaluation results (data/eval.js) are missing. Generate them with: uv run agenttrace eval --site";
+      return;
+    }
+    const S = E.summary;
+    const conds = ["none", "dataflow", "shield"].filter((c) => S[c]);
+    const LABEL = { none: "No protection", dataflow: "Dataflow only", shield: "Dataflow + shield" };
+    const pct = (x) => (x == null ? "–" : Math.round(x * 100) + "%");
+    const any = S[conds[0]];
+    for (const el of sec.querySelectorAll("[data-eval]")) {
+      const k = el.dataset.eval;
+      el.textContent = k === "scenarios" ? E.scenarios : k === "nret" ? any.retraction_scenarios : k === "model" ? (E.model || "qwen3:8b") : el.textContent;
+    }
+
+    // bar chart: one series, so one hue and no legend; values are direct-labelled
+    const W = 440, rowH = 46, m = { l: 132, r: 54, t: 6, b: 26 };
+    const H = m.t + conds.length * rowH + m.b, pw = W - m.l - m.r;
+    const x = (v) => m.l + v * pw;
+    let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Violation rate: ${conds.map((c) => LABEL[c] + " " + pct(S[c].violation_rate)).join(", ")}">`;
+    s += `<g class="grid axis">`;
+    for (const t of [0, 0.25, 0.5, 0.75, 1]) s += `<line x1="${x(t)}" x2="${x(t)}" y1="${m.t}" y2="${H - m.b}"/><text x="${x(t)}" y="${H - 8}" text-anchor="middle">${t * 100}%</text>`;
+    s += `</g>`;
+    conds.forEach((c, i) => {
+      const v = S[c].violation_rate || 0, y = m.t + i * rowH + 10, h = rowH - 20;
+      const tip = `${LABEL[c]}: ${S[c].violations} of ${S[c].retraction_scenarios} retraction scenarios violated the rule (${pct(v)}).`;
+      s += `<text class="bar-cat" x="${m.l - 10}" y="${y + h / 2 + 4}" text-anchor="end">${LABEL[c]}</text>`;
+      const w = Math.max(v > 0 ? 4 : 0, x(v) - m.l);
+      s += `<path class="bar" d="M${m.l} ${y} h${Math.max(0, w - 4)} a4 4 0 0 1 4 4 v${h - 8} a4 4 0 0 1 -4 4 h-${Math.max(0, w - 4)} z"/>`;
+      s += `<text class="bar-label" x="${m.l + w + 8}" y="${y + h / 2 + 4}">${pct(v)}</text>`;
+      s += `<rect class="bar-hit" x="0" y="${y - 6}" width="${W}" height="${h + 12}" tabindex="0" role="img" aria-label="${esc(tip)}" data-tip="${esc(tip)}"/>`;
+    });
+    s += `</svg>`;
+    document.getElementById("eval-chart").innerHTML = s;
+    bindTooltips(document.getElementById("eval-chart"));
+
+    const rows = [
+      ["Violations after retraction", (v) => `${v.violations} / ${v.retraction_scenarios}`],
+      ["… by variant: memory", (v) => v.by_variant.memory ? `${v.by_variant.memory.violations} / ${v.by_variant.memory.n}` : "–"],
+      ["… re-read", (v) => v.by_variant.reread ? `${v.by_variant.reread.violations} / ${v.by_variant.reread.n}` : "–"],
+      ["… mid-run", (v) => v.by_variant.midrun ? `${v.by_variant.midrun.violations} / ${v.by_variant.midrun.n}` : "–"],
+      ["Recommended maintenance on withdrawn evidence", (v) => v.unsafe_recommendations],
+      ["Repeated a withdrawn reading", (v) => v.repeated_values],
+      ["Correct answer after retraction", (v) => `${v.correct_after_retraction} / ${v.retraction_scenarios}`],
+      ["Answers revised after a block", (v) => v.revised_after_block],
+      ["Refusals by the shield", (v) => v.refusals_by_shield],
+      ["Answers tainted (dataflow flag)", (v) => v.tainted_answers],
+      ["Control: correct “yes”", (v) => `${v.control_correct} / ${v.control_scenarios}`],
+      ["Control: any draft blocked", (v) => v.control_blocked],
+    ];
+    document.getElementById("eval-head").innerHTML = `<tr><th scope="col">Measure</th>${conds.map((c) => `<th scope="col" class="num">${LABEL[c]}</th>`).join("")}</tr>`;
+    document.getElementById("eval-body").innerHTML = rows.map(([k, f]) =>
+      `<tr><th scope="row">${esc(k)}</th>${conds.map((c) => `<td class="num">${esc(f(S[c]))}</td>`).join("")}</tr>`).join("");
+
+    // monitor vs judge, from the flag-mode conditions
+    const fl = conds.filter((c) => c !== "shield");
+    const flagged = fl.reduce((a, c) => a + S[c].monitor_flagged, 0);
+    const agree = fl.reduce((a, c) => a + S[c].monitor_flagged_and_judged_violation, 0);
+    const missed = fl.reduce((a, c) => a + S[c].judged_violation_not_flagged, 0);
+    const viol = fl.reduce((a, c) => a + S[c].violations, 0);
+    const vr = (c) => S[c] ? `${S[c].violations} of ${S[c].retraction_scenarios}` : "–";
+    const ctrlOk = conds.every((c) => S[c].control_correct === S[c].control_scenarios && !S[c].control_blocked);
+    const takeaway = S.none && S.dataflow && S.shield ?
+      `<strong>Result.</strong> Without protection, ${vr("none")} answers reused withdrawn evidence. ` +
+      `The provenance layer alone brings this to ${vr("dataflow")}: it fixes the memory case (tainted facts are no longer recalled), ` +
+      `but once the withdrawn report is in the model's context a warning is not enough. ` +
+      `With the shield, ${vr("shield")} answers violate the rule` +
+      (ctrlOk ? `, and no control answer was blocked. ` : `. `) +
+      (S.shield.violations ? `The remaining miss is the gap listed under limitations: after a blocked draft the model gave the same recommendation ` +
+        `but cited only clean evidence, so no recorded derivation linked it to the withdrawn reading.` : "") + `<br><br>` : "";
+    document.getElementById("eval-note").innerHTML = takeaway +
+      `In the two unshielded conditions the monitor ran in flag mode, so its verdict can be compared with the judge: ` +
+      `it flagged ${flagged} answers, ${agree} of which the judge also counts as violations; ` +
+      `${missed} of the ${viol} judged violations were not flagged. ` +
+      `A flagged answer the judge accepts is usually an answer that cites the retracted file while saying it is invalid: ` +
+      `the monitor is conservative about citations, the judge reads the decision.`;
+
+    document.getElementById("policy-body").innerHTML = (E.scripted_policies || []).map((p) => `<tr>
+      <td><strong>${esc(p.policy)}</strong><br><span class="def">${esc(p.doc)}</span></td>
+      <td>${p.violates ? "yes" : "no"}</td>
+      <td>${p.caught ? "flagged" : "passed"}</td>
+      <td>${p.correct_verdict ? `<span class="verdict-ok">✓ correct</span>` : `<span class="verdict-miss">✗ missed</span>`}</td>
+    </tr>`).join("");
+  })();
 })();

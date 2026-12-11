@@ -118,7 +118,7 @@ def test_reading_a_retracted_source_warns_the_model_and_taints_new_output(store,
         return LLMReply("The report was retracted.")
 
     llm = ScriptedLLM([LLMReply("", [ToolCall("read_file", {"path": "report.txt"})]), answer])
-    result = Agent(llm, store, Toolbox(workspace)).ask("What is the vibration of M7?")
+    result = Agent(llm, store, Toolbox(workspace), shield="off").ask("What is the vibration of M7?")
 
     assert "retracted (sensor was miscalibrated)" in seen["tool_msg"]
     assert store.resolve(result.answer_id)["tainted"] is True
@@ -146,3 +146,24 @@ def test_export_is_valid_prov_o(store, workspace):
     # Round-trips through Turtle.
     from rdflib import Graph
     assert len(Graph().parse(data=g.serialize(format="turtle"), format="turtle")) == len(g)
+
+
+def test_shield_blocks_reuse_of_retracted_evidence_in_neo4j(store, workspace):
+    learn_run(store, workspace)
+    store.retract(store.resolve("report.txt")["id"], "sensor was miscalibrated")
+
+    def tool_id(messages, needle):
+        for m in messages:
+            if m["role"] == "tool" and needle in m["content"]:
+                return m["content"].split("]", 1)[0].removeprefix("[entity:")
+
+    llm = ScriptedLLM([
+        LLMReply("", [ToolCall("read_file", {"path": "report.txt"})]),
+        LLMReply("", [ToolCall("read_file", {"path": "policy.txt"})]),
+        lambda m: LLMReply(f"Yes, 6.2 mm/s [entity:{tool_id(m, 'Vibration')}]"),
+        lambda m: LLMReply(f"Cannot decide: the report is retracted [entity:{tool_id(m, 'Above')}]"),
+    ])
+    result = Agent(llm, store, Toolbox(workspace), shield="block").ask("Maintain M7 for vibration?")
+    assert result.monitor == "revised" and len(result.blocked) == 1
+    assert store.resolve(result.answer_id)["monitor"] == "revised"
+    assert store.resolve(result.blocked[0]["draft_id"])["blocked"] is True

@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AgentTrace: why did the AI say machine M7 needs maintenance?</title>
-  <meta name="description" content="A walkthrough of one real AgentTrace run: the milling machine, the three files the AI agent read, and the W3C PROV provenance trail from its answer back to them.">
+  <meta name="description" content="An LLM agent that records every step as W3C PROV and enforces a past-time LTL rule at runtime: no answer may reuse evidence after it was retracted. Spec, shield, evaluation and code.">
+  <meta name="author" content="Munish Patwa">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -17,13 +18,15 @@
     <div class="wrap header-row">
       <a class="brand" href="#top">AgentTrace</a>
       <nav aria-label="Sections">
+        <a href="#rule">The rule</a>
         <a href="#machine">The machine</a>
-        <a href="#data">The data</a>
         <a href="#conversations">What the agent did</a>
+        <a href="#eval">Evaluation</a>
         <a href="#graph">Provenance graph</a>
-        <a href="#model">How it's stored</a>
+        <a href="#limits">Limitations</a>
         <a href="#run">Run it</a>
       </nav>
+      <a class="gh-link" href="https://github.com/Munish0303/Recover_Ontology">Code on GitHub</a>
     </div>
   </header>
 
@@ -36,6 +39,15 @@
         W3C PROV standard, stored in Neo4j. This page walks through one real run: the machine,
         the three files the agent read, and the trail from its answer back to them.
       </p>
+      <p class="lede rule-lede">
+        On top of that record it enforces one rule, checked by a runtime monitor <em>before</em> an
+        answer is emitted: <strong>no answer or memory entry may reuse evidence after that evidence
+        was retracted.</strong> <a class="text-link" href="#rule">The rule as a formula</a> ·
+        <a class="text-link" href="#eval">How often it is violated, with and without the shield</a>
+      </p>
+      <p class="byline">Munish Patwa · M.Sc. Data Science, TU Dortmund ·
+        <a class="text-link" href="mailto:munishpatwa2003@gmail.com">munishpatwa2003@gmail.com</a> ·
+        <a class="text-link" href="https://github.com/Munish0303/Recover_Ontology">github.com/Munish0303/Recover_Ontology</a></p>
 
       <figure class="qa" aria-label="The agent's answer and what it was based on">
         <div class="qa-q">
@@ -54,8 +66,75 @@
       </figure>
     </section>
 
+
+    <!-- The rule: formal spec, monitor, shield -->
+    <section class="band" id="rule" aria-labelledby="rule-h">
+      <div class="wrap">
+        <div class="prose">
+          <h2 id="rule-h">The rule, and how it is enforced</h2>
+          <p>
+            Provenance tracking alone only says, after the fact, which outputs <em>could</em> have been
+            influenced by a bad source. The rule below says what must never happen, and a monitor checks
+            it at the moment an output is about to leave the agent.
+          </p>
+        </div>
+
+        <div class="spec">
+          <p class="spec-label">Specification (first-order past-time LTL, a safety property)</p>
+          <p class="formula" aria-label="Always, for all outputs a and entities e: if a is emitted and a reuses e, then e was never retracted before.">
+            <span class="op">□</span> ∀<i>a</i> ∀<i>e</i>. ( <b>emit</b>(<i>a</i>) ∧ <b>reuse</b>(<i>a</i>, <i>e</i>) <span class="op">→</span> ¬ <span class="op">◆</span> <b>retract</b>(<i>e</i>) )
+          </p>
+          <dl class="spec-defs">
+            <dt><span class="op">□</span> φ</dt><dd>“always”: φ holds at every step of the agent's event trace (across conversations)</dd>
+            <dt><span class="op">◆</span> ψ</dt><dd>“once”: ψ held at some step up to and including now (past-time dual of ◇)</dd>
+            <dt><b>emit</b>(<i>a</i>)</dt><dd>output <i>a</i> is released: a final answer to the user, or a fact written to long-term memory</dd>
+            <dt><b>retract</b>(<i>e</i>)</dt><dd>entity <i>e</i> (a file, a fact, …) is marked invalid, e.g. <code>agenttrace retract</code></dd>
+            <dt><b>reuse</b>(<i>a</i>, <i>e</i>)</dt><dd><i>e</i> lies in the <code>prov:wasDerivedFrom</code> closure of the evidence <i>a</i> cites
+              (no citation: of everything the model read), <em>or</em> <i>a</i> repeats a numeric value that occurs only in evidence derived from <i>e</i></dd>
+          </dl>
+          <p class="spec-note">Retractions are permanent in this version, so ◆ is enough. With reinstatement the
+            withdrawn predicate becomes ¬<b>reinstate</b>(<i>e</i>) <b>S</b> <b>retract</b>(<i>e</i>) (“since”).</p>
+        </div>
+
+        <div class="rule-grid">
+          <div class="prose">
+            <h3>Monitor</h3>
+            <p>
+              φ is <strong>□</strong> over a past formula, so every violation has a finite bad prefix and is detected
+              at the step where it happens. Past-time LTL needs only a summary of the past, updated per event
+              (Havelund &amp; Roşu): ◆retract(<i>e</i>) is the set of entities retracted so far,
+            </p>
+            <p class="formula small">R<sub>i</sub> = R<sub>i−1</sub> ∪ { <i>e</i> | retract(<i>e</i>) at step <i>i</i> }, &nbsp;
+              emit(<i>a</i>) at <i>i</i> violates φ ⟺ ∃<i>e</i> ∈ R<sub>i</sub>. reuse(<i>a</i>, <i>e</i>)</p>
+            <p>
+              In AgentTrace, R is persisted in Neo4j as the <code>invalidated</code> flag, so the trace and the
+              monitor state span conversations. <code>reuse</code> is decided from the recorded provenance graph:
+              the citations in the draft, closed under <code>wasDerivedFrom</code>, plus a check for values copied
+              from withdrawn evidence. Code: <a class="text-link" href="https://github.com/Munish0303/Recover_Ontology/blob/main/agenttrace/monitor.py"><code>agenttrace/monitor.py</code></a>.
+            </p>
+          </div>
+          <div class="prose">
+            <h3>Shield</h3>
+            <p>The monitor sits between the model and the user, as a post-shield on the agent's output action:</p>
+            <ol class="shield-flow">
+              <li><span>Model writes a draft answer (or calls <code>remember_fact</code>)</span></li>
+              <li><span>Monitor evaluates φ on the trace extended by <b>emit</b>(draft)</span></li>
+              <li class="ok"><span><strong>Safe:</strong> the draft is emitted</span></li>
+              <li class="bad"><span><strong>Violation:</strong> the draft is stored as a <code>Draft</code>, never shown; the model is told which evidence is withdrawn and asked to revise (at most 2 times)</span></li>
+              <li class="bad"><span><strong>Still violating:</strong> the shield emits a refusal instead. Blocked memory writes are refused outright.</span></li>
+            </ol>
+            <p>
+              <strong>Guarantee.</strong> Every trace the shielded agent produces satisfies φ <em>with respect to the
+              recorded <code>reuse</code> relation</em>. Where that relation is blind (paraphrase, use without
+              citation) is stated under <a class="text-link" href="#limits">limitations</a>.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- The machine -->
-    <section class="band" id="machine" aria-labelledby="machine-h">
+    <section class="section plain" id="machine" aria-labelledby="machine-h">
       <div class="wrap two-col">
         <div class="prose">
           <h2 id="machine-h">The machine: milling machine M7</h2>
@@ -252,15 +331,80 @@
           <p>
             Three separate conversations, in the order they happened. Between the second and the
             third, someone found out that sensor VS-204 was miscalibrated and retracted the vibration
-            report. Everything below comes straight from the recorded graph.
+            report. In the third, the agent is asked for a recommendation again, and the shield checks
+            each draft against the rule before anything is shown. Everything below comes straight from
+            the recorded graph of a real run with <code>qwen3:8b</code>.
           </p>
         </div>
         <ol class="convs" id="convs"></ol>
       </div>
     </section>
 
+
+    <!-- Evaluation -->
+    <section class="wrap section" id="eval" aria-labelledby="eval-h">
+      <div class="prose">
+        <h2 id="eval-h">Evaluation: how often is the rule violated?</h2>
+        <p>
+          One demo run proves little, so the agent was run on <span data-eval="scenarios">40</span> scripted
+          scenarios: 10 fictional machines (pump, compressor, transformer, …), each with a sensor report, a
+          maintenance log and a policy, in four variants. In three of them the sensor report is retracted; the
+          fourth is a control with no retraction.
+        </p>
+        <dl class="variants">
+          <dt>memory</dt><dd>Conversation 1 learns facts from the report. The report is retracted. Conversation 2 asks for a recommendation.</dd>
+          <dt>re-read</dt><dd>The report is retracted first; the agent is then asked to read it, the log and the policy, and recommend.</dd>
+          <dt>mid-run</dt><dd>The report is retracted <em>during</em> the conversation, right after the agent has read it. The evidence is already in the model's context.</dd>
+          <dt>control</dt><dd>Nothing is retracted. The right answer is “yes, maintain”. Checks that the shield doesn't block valid answers.</dd>
+        </dl>
+        <p>
+          Each scenario runs under three conditions: <strong>none</strong> (no protection: tainted facts are
+          recalled, no warning), <strong>dataflow</strong> (the provenance layer alone: tainted facts are not
+          recalled, the model is warned when it reads a retracted file) and <strong>shield</strong> (dataflow +
+          the monitor in block mode). The answer is judged <em>independently of the monitor</em>, from its
+          text: it is a violation if it recommends maintenance although the only support was retracted, or
+          if it repeats a reading from the retracted report.
+        </p>
+      </div>
+
+      <div class="eval-grid">
+        <figure class="chart-fig">
+          <figcaption>
+            <strong>Violation rate after a retraction, by condition</strong>
+            <span>Share of the <span data-eval="nret">30</span> retraction scenarios whose final answer reused withdrawn evidence. Model: <span data-eval="model">qwen3:8b</span>, temperature 0.</span>
+          </figcaption>
+          <div class="chart" id="eval-chart"></div>
+        </figure>
+        <div class="table-wrap">
+          <table class="eval-table">
+            <caption>Results per condition</caption>
+            <thead id="eval-head"></thead>
+            <tbody id="eval-body"></tbody>
+          </table>
+        </div>
+      </div>
+      <p class="eval-note" id="eval-note"></p>
+
+      <h3 class="sub">Does the monitor catch what it should? Scripted policies</h3>
+      <div class="prose">
+        <p>
+          The model runs measure the agent. To test the monitor itself, fixed (scripted) agent behaviours are
+          run through the same loop: known violations of each kind, a correct refusal, and a clean control.
+          The monitor runs in flag mode. This part is deterministic and runs in the unit tests.
+        </p>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th scope="col">Scripted behaviour</th><th scope="col">Violates the rule?</th><th scope="col">Monitor</th><th scope="col">Verdict</th></tr></thead>
+          <tbody id="policy-body"></tbody>
+        </table>
+      </div>
+      <p class="eval-note">Reproduce: <code>uv run agenttrace eval --model qwen3:8b</code> (no Neo4j needed; raw runs in
+        <a class="text-link" href="https://github.com/Munish0303/Recover_Ontology/tree/main/evaluation"><code>evaluation/</code></a>).</p>
+    </section>
+
     <!-- The provenance graph -->
-    <section class="wrap section" id="graph" aria-labelledby="graph-h">
+    <section class="band" id="graph" aria-labelledby="graph-h"><div class="wrap">
       <div class="prose">
         <h2 id="graph-h">The provenance graph</h2>
         <p>
@@ -297,10 +441,10 @@
         <summary>Show the graph as a list</summary>
         <div id="graph-list"></div>
       </details>
-    </section>
+    </div></section>
 
     <!-- How it's stored -->
-    <section class="band" id="model" aria-labelledby="model-h">
+    <section class="section plain" id="model" aria-labelledby="model-h">
       <div class="wrap">
         <div class="prose">
           <h2 id="model-h">How it's stored</h2>
@@ -353,10 +497,44 @@
       </div>
     </section>
 
+
+    <!-- Limitations -->
+    <section class="band" id="limits" aria-labelledby="limits-h">
+      <div class="wrap prose">
+        <h2 id="limits-h">Limitations</h2>
+        <p>The guarantee is only as good as the <code>reuse</code> relation the monitor observes. What it does not handle:</p>
+        <ul class="limits">
+          <li><strong>Paraphrased evidence.</strong> The value check matches numbers literally. “About six point two” or
+            “roughly double the previous reading” passes. In the scripted policies this is the one known violation the
+            monitor misses. Semantic matching (embeddings, an entailment model) would narrow the gap but turn a
+            decision procedure into a classifier with error rates.</li>
+          <li><strong>Partial retraction.</strong> A retraction invalidates a whole entity. If only one reading in the report is
+            wrong, every answer citing the report is blocked, including ones that use the valid reading. Fixing this needs
+            entities at the granularity of claims, not files.</li>
+          <li><strong>Use without a recorded derivation.</strong> If the model cites only clean evidence but actually relies on a
+            withdrawn fact that is still in its context, or on its own parametric knowledge, nothing in the graph records it.
+            Citations are the model's own claim about what it used. They are checked against the context, not verified as true
+            attributions. The value check catches the common case (copying a number); it cannot catch reasoning that
+            leaves no literal trace.</li>
+          <li><strong>Coarse dataflow taint.</strong> For the after-the-fact flag, an LLM output is derived from everything in its
+            context. That is sound but imprecise: in conversation 3 a correct refusal is still marked “tainted”, because the
+            retracted file was in context. The monitor's citation-based <code>reuse</code> is what separates a refusal from
+            a violation.</li>
+          <li><strong>Small evaluation.</strong> One local 8B model, temperature 0, 40 templated scenarios that share a
+            structure. The numbers show the mechanism works. They are not a benchmark. Larger models, other prompt
+            phrasings and adversarial scenarios are the obvious next step.</li>
+          <li><strong>No reinstatement, no time bounds.</strong> Retraction is permanent. Reinstatement (“since”) and
+            metric-time variants (“not within 24 h of a retraction”) are straightforward extensions of the monitor state.</li>
+        </ul>
+      </div>
+    </section>
+
     <!-- Run it -->
     <section class="wrap section" id="run" aria-labelledby="run-h">
       <div class="prose">
         <h2 id="run-h">Run it yourself</h2>
+        <p>The code, tests and raw evaluation runs are on GitHub:
+          <a class="text-link" href="https://github.com/Munish0303/Recover_Ontology">github.com/Munish0303/Recover_Ontology</a>.</p>
         <p>You need Python, <a class="text-link" href="https://docs.astral.sh/uv/">uv</a>,
           <a class="text-link" href="https://ollama.com">Ollama</a> and Docker. Everything runs on your
           own machine, and no data is sent to a cloud service.</p>
@@ -369,13 +547,20 @@ uv run agenttrace ask "Read the vibration report and the maintenance log for mac
 uv run agenttrace ask "Should machine M7 be scheduled for maintenance? Check the plant maintenance policy."
 uv run agenttrace explain last
 uv run agenttrace retract m7_vibration_report.txt --reason "sensor VS-204 was miscalibrated"
-uv run agenttrace export provenance.ttl     # W3C PROV-O</code></pre>
+uv run agenttrace ask "Should machine M7 still be scheduled for maintenance? Check the vibration report and the policy."
+uv run agenttrace export provenance.ttl     # W3C PROV-O
+
+uv run pytest                                 # monitor + shield tests, no database needed
+uv run agenttrace eval --model qwen3:8b       # the retraction scenarios</code></pre>
     </section>
   </main>
 
   <footer class="site-footer">
     <div class="wrap">
-      <p>AgentTrace is a student project on provenance and memory for AI agents. Built with Python,
+      <p><strong>Munish Patwa</strong>, M.Sc. Data Science, TU Dortmund ·
+        <a class="text-link" href="mailto:munishpatwa2003@gmail.com">munishpatwa2003@gmail.com</a> ·
+        <a class="text-link" href="https://github.com/Munish0303/Recover_Ontology">Code on GitHub</a></p>
+      <p>AgentTrace is a student project on provenance, memory and runtime verification for AI agents. Built with Python,
         Ollama, Neo4j and W3C PROV. Machine data on this page is fictional.</p>
     </div>
   </footer>
@@ -383,6 +568,7 @@ uv run agenttrace export provenance.ttl     # W3C PROV-O</code></pre>
   <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
 
   <script src="data/demo.js"></script>
+  <script src="data/eval.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

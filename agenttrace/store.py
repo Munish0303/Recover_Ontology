@@ -3,8 +3,8 @@
 Graph model (PROV-DM mapped onto a property graph):
 
   Nodes
-    (:Entity:<Kind>)     Kind in Question, Source, ToolResult, LLMResponse, Answer, Fact
-    (:Activity:<Kind>)   Kind in AgentRun, LLMCall, ToolCall, MemoryRecall, Retraction
+    (:Entity:<Kind>)     Kind in Question, Source, ToolResult, LLMResponse, Answer, Fact, Draft
+    (:Activity:<Kind>)   Kind in AgentRun, LLMCall, ToolCall, MemoryRecall, Retraction, MonitorCheck
     (:Agent)             kind = SoftwareAgent | Person
 
   Relationships (named after the PROV-O properties)
@@ -27,8 +27,9 @@ from typing import Any, Iterable
 
 from neo4j import GraphDatabase
 
-ENTITY_KINDS = {"Question", "Source", "ToolResult", "LLMResponse", "Answer", "Fact"}
-ACTIVITY_KINDS = {"AgentRun", "LLMCall", "ToolCall", "MemoryRecall", "Retraction"}
+# Draft: an output the runtime monitor stopped before it was emitted.
+ENTITY_KINDS = {"Question", "Source", "ToolResult", "LLMResponse", "Answer", "Fact", "Draft"}
+ACTIVITY_KINDS = {"AgentRun", "LLMCall", "ToolCall", "MemoryRecall", "Retraction", "MonitorCheck"}
 
 SCHEMA = [
     "CREATE CONSTRAINT entity_id IF NOT EXISTS FOR (n:Entity) REQUIRE n.id IS UNIQUE",
@@ -236,19 +237,20 @@ class ProvStore:
 
     # -- memory --------------------------------------------------------------
 
-    def recall_facts(self, text: str, limit: int = 5) -> list[dict]:
-        """Full-text search over remembered facts, skipping invalidated or tainted ones."""
+    def recall_facts(self, text: str, limit: int = 5, include_tainted: bool = False) -> list[dict]:
+        """Full-text search over remembered facts, skipping invalidated or tainted ones
+        (include_tainted=True switches that filter off; only the evaluation baseline uses it)."""
         q = lucene_query(text)
         if not q:
             return []
         return self._run(
             """
             CALL db.index.fulltext.queryNodes('fact_text', $q) YIELD node, score
-            WHERE NOT node.invalidated AND NOT node.tainted
+            WHERE $all OR (NOT node.invalidated AND NOT node.tainted)
             RETURN node.id AS id, node.text AS text, score
             ORDER BY score DESC LIMIT $limit
             """,
-            q=q, limit=limit,
+            q=q, limit=limit, all=include_tainted,
         )
 
     # -- reading -------------------------------------------------------------
@@ -299,6 +301,17 @@ class ProvStore:
             id=entity_id,
         )
         return {r["entity"]["id"]: r for r in rows}
+
+    def closure(self, ids: Iterable[str]) -> list[dict]:
+        """Every entity reachable from ids over wasDerivedFrom, ids included."""
+        return [r["e"] for r in self._run(
+            """
+            UNWIND $ids AS i
+            MATCH (:Entity {id: i})-[:WAS_DERIVED_FROM*0..50]->(e:Entity)
+            RETURN DISTINCT e{.*} AS e
+            """,
+            ids=list(ids),
+        )]
 
     def retract(self, entity_id: str, reason: str) -> list[dict]:
         """Invalidate an entity and taint everything derived from it, transitively."""
